@@ -24,6 +24,22 @@ namespace core;
  * @copyright 2012 The Open University
  * @license   http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
+#[\PHPUnit\Framework\Attributes\CoversFunction('get_admin')]
+#[\PHPUnit\Framework\Attributes\CoversFunction('get_admins')]
+#[\PHPUnit\Framework\Attributes\CoversFunction('get_all_instances_in_course')]
+#[\PHPUnit\Framework\Attributes\CoversFunction('get_all_instances_in_courses')]
+#[\PHPUnit\Framework\Attributes\CoversFunction('get_course')]
+#[\PHPUnit\Framework\Attributes\CoversFunction('get_coursemodule_from_id')]
+#[\PHPUnit\Framework\Attributes\CoversFunction('get_coursemodule_from_instance')]
+#[\PHPUnit\Framework\Attributes\CoversFunction('get_coursemodules_in_course')]
+#[\PHPUnit\Framework\Attributes\CoversFunction('get_courses')]
+#[\PHPUnit\Framework\Attributes\CoversFunction('get_max_courses_in_category')]
+#[\PHPUnit\Framework\Attributes\CoversFunction('get_safe_orderby')]
+#[\PHPUnit\Framework\Attributes\CoversFunction('get_safe_orderby_multiple')]
+#[\PHPUnit\Framework\Attributes\CoversFunction('get_users_listing')]
+#[\PHPUnit\Framework\Attributes\CoversFunction('increment_revision_number')]
+#[\PHPUnit\Framework\Attributes\CoversFunction('users_order_by_sql')]
+#[\PHPUnit\Framework\Attributes\CoversFunction('users_search_sql')]
 final class datalib_test extends \advanced_testcase {
     protected function normalise_sql($sort) {
         return preg_replace('~\s+~', ' ', $sort);
@@ -345,54 +361,90 @@ final class datalib_test extends \advanced_testcase {
         // Use one of the fields that are used with increment_revision_number().
         $course1 = $this->getDataGenerator()->create_course();
         $course2 = $this->getDataGenerator()->create_course();
-        $DB->set_field('course', 'cacherev', 1, array());
+        $DB->set_field('course', 'cacherev', 1, []);
 
-        $record1 = $DB->get_record('course', array('id'=>$course1->id));
-        $record2 = $DB->get_record('course', array('id'=>$course2->id));
+        $record1 = $DB->get_record('course', ['id' => $course1->id]);
+        $record2 = $DB->get_record('course', ['id' => $course2->id]);
         $this->assertEquals(1, $record1->cacherev);
         $this->assertEquals(1, $record2->cacherev);
 
+        // Freeze the clock at a time with sub-second precision.
+        $now = new \DateTimeImmutable('2026-10-07 13:05:31.123456', new \DateTimeZone('UTC'));
+        $this->mock_clock_with_frozen_datetime($now);
+        $expectedrevision = (int) $now->format('YmdHisv');
+
         // Incrementing some lower value.
-        $this->setCurrentTimeStart();
-        increment_revision_number('course', 'cacherev', 'id = :id', array('id'=>$course1->id));
-        $record1 = $DB->get_record('course', array('id'=>$course1->id));
-        $record2 = $DB->get_record('course', array('id'=>$course2->id));
-        $this->assertTimeCurrent($record1->cacherev);
+        increment_revision_number('course', 'cacherev', 'id = :id', ['id' => $course1->id]);
+        $record1 = $DB->get_record('course', ['id' => $course1->id]);
+        $record2 = $DB->get_record('course', ['id' => $course2->id]);
+        $this->assertEquals($expectedrevision, $record1->cacherev);
         $this->assertEquals(1, $record2->cacherev);
 
-        // Incrementing in the same second.
-        $rev1 = $DB->get_field('course', 'cacherev', array('id'=>$course1->id));
-        $now = time();
-        $DB->set_field('course', 'cacherev', $now, array('id'=>$course1->id));
-        increment_revision_number('course', 'cacherev', 'id = :id', array('id'=>$course1->id));
-        $rev2 = $DB->get_field('course', 'cacherev', array('id'=>$course1->id));
-        $this->assertGreaterThan($rev1, $rev2);
-        increment_revision_number('course', 'cacherev', 'id = :id', array('id'=>$course1->id));
-        $rev3 = $DB->get_field('course', 'cacherev', array('id'=>$course1->id));
-        $this->assertGreaterThan($rev2, $rev3);
-        $this->assertGreaterThan($now+1, $rev3);
-        increment_revision_number('course', 'cacherev', 'id = :id', array('id'=>$course1->id));
-        $rev4 = $DB->get_field('course', 'cacherev', array('id'=>$course1->id));
-        $this->assertGreaterThan($rev3, $rev4);
-        $this->assertGreaterThan($now+2, $rev4);
+        // Incrementing in the same millisecond.
+        increment_revision_number('course', 'cacherev', 'id = :id', ['id' => $course1->id]);
+        $rev2 = $DB->get_field('course', 'cacherev', ['id' => $course1->id]);
+        $this->assertEquals($expectedrevision + 1, $rev2);
+        increment_revision_number('course', 'cacherev', 'id = :id', ['id' => $course1->id]);
+        $rev3 = $DB->get_field('course', 'cacherev', ['id' => $course1->id]);
+        $this->assertEquals($expectedrevision + 2, $rev3);
 
-        // Recovering from runaway revision.
-        $DB->set_field('course', 'cacherev', time()+60*60*60, array('id'=>$course2->id));
-        $record2 = $DB->get_record('course', array('id'=>$course2->id));
-        $this->assertGreaterThan(time(), $record2->cacherev);
-        $this->setCurrentTimeStart();
-        increment_revision_number('course', 'cacherev', 'id = :id', array('id'=>$course2->id));
-        $record2b = $DB->get_record('course', array('id'=>$course2->id));
-        $this->assertTimeCurrent($record2b->cacherev);
+        // Advancing the clock within the same second yields a greater revision.
+        $now = $now->modify('+10 milliseconds');
+        $this->mock_clock_with_frozen_datetime($now);
+        $expectedrevision = (int) $now->format('YmdHisv');
+        increment_revision_number('course', 'cacherev', 'id = :id', ['id' => $course1->id]);
+        $rev4 = $DB->get_field('course', 'cacherev', ['id' => $course1->id]);
+        $this->assertEquals($expectedrevision, $rev4);
+        $this->assertGreaterThan($rev3, $rev4);
+
+        // Future revisions are preserved, not reset to the current time.
+        $futurerevision = $expectedrevision + 60 * 60 * 60;
+        $DB->set_field('course', 'cacherev', $futurerevision, ['id' => $course2->id]);
+        increment_revision_number('course', 'cacherev', 'id = :id', ['id' => $course2->id]);
+        $record2b = $DB->get_record('course', ['id' => $course2->id]);
+        $this->assertEquals($futurerevision + 1, $record2b->cacherev);
+
+        // Once the clock catches up, the revision advances to the new time.
+        $now = $now->modify('+2 hours');
+        $this->mock_clock_with_frozen_datetime($now);
+        $expectedrevision = (int) $now->format('YmdHisv');
+        increment_revision_number('course', 'cacherev', 'id = :id', ['id' => $course2->id]);
+        $record2c = $DB->get_record('course', ['id' => $course2->id]);
+        $this->assertEquals($expectedrevision, $record2c->cacherev);
 
         // Update all revisions.
-        $DB->set_field('course', 'cacherev', 1, array());
-        $this->setCurrentTimeStart();
+        $DB->set_field('course', 'cacherev', 1, []);
         increment_revision_number('course', 'cacherev', '');
-        $record1 = $DB->get_record('course', array('id'=>$course1->id));
-        $record2 = $DB->get_record('course', array('id'=>$course2->id));
-        $this->assertTimeCurrent($record1->cacherev);
+        $record1 = $DB->get_record('course', ['id' => $course1->id]);
+        $record2 = $DB->get_record('course', ['id' => $course2->id]);
+        $this->assertEquals($expectedrevision, $record1->cacherev);
         $this->assertEquals($record1->cacherev, $record2->cacherev);
+    }
+
+    public function test_increment_revision_number_dst(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $course = $this->getDataGenerator()->create_course();
+        $DB->set_field('course', 'cacherev', 1, ['id' => $course->id]);
+
+        $utc = new \DateTimeZone('UTC');
+        $localtz = new \DateTimeZone('Europe/Amsterdam');
+
+        // One millisecond before the clocks go back from 02:59:59 CEST to 02:00:00 CET.
+        $before = (new \DateTimeImmutable('2026-10-25 00:59:59.123456', $utc))->setTimezone($localtz);
+        $this->mock_clock_with_frozen_datetime($before);
+        increment_revision_number('course', 'cacherev', 'id = :id', ['id' => $course->id]);
+        $revisionbefore = $DB->get_field('course', 'cacherev', ['id' => $course->id]);
+        $this->assertEquals(20261025005959123, $revisionbefore);
+
+        // One second later, local time has gone backward but UTC has still advanced.
+        $after = (new \DateTimeImmutable('2026-10-25 01:00:00.123456', $utc))->setTimezone($localtz);
+        $this->mock_clock_with_frozen_datetime($after);
+        increment_revision_number('course', 'cacherev', 'id = :id', ['id' => $course->id]);
+        $revisionafter = $DB->get_field('course', 'cacherev', ['id' => $course->id]);
+        $this->assertEquals(20261025010000123, $revisionafter);
+        $this->assertGreaterThan($revisionbefore, $revisionafter);
     }
 
     public function test_get_coursemodule_from_id(): void {
