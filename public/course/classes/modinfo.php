@@ -483,7 +483,7 @@ class modinfo {
     }
 
     /**
-     * @var static[] Static cache for generated modinfo instances
+     * @var static[][] Static cache for generated modinfo instances, indexed by course and user
      *
      * @see modinfo::instance()
      * @see modinfo::clear_instance_cache()
@@ -491,11 +491,11 @@ class modinfo {
     protected static $instancecache = [];
 
     /**
-     * Timestamps (microtime) when the modinfo instances were last accessed
+     * Timestamps (microtime) when the modinfo instances were last accessed, indexed by course and user
      *
      * It is used to remove the least recent accessed instances when static cache is full
      *
-     * @var float[]
+     * @var float[][]
      */
     protected static $cacheaccessed = [];
 
@@ -517,7 +517,7 @@ class modinfo {
      * If the cacherev for the course is known to have updated (i.e. when doing
      * rebuild_course_cache), it should be specified here.
      *
-     * @param null|int|stdClass $courseorid if specified removes only cached value for this course
+     * @param null|int|stdClass $courseorid if specified removes all cached values for this course
      * @param int $newcacherev If specified, the known cache rev for this course id will be updated
      */
     public static function clear_instance_cache($courseorid = null, int $newcacherev = 0) {
@@ -538,8 +538,8 @@ class modinfo {
             // set to empty to remove its remains from memory.
             self::$instancecache[$courseorid] = '';
             unset(self::$instancecache[$courseorid]);
-            unset(self::$cacheaccessed[$courseorid]);
         }
+        unset(self::$cacheaccessed[$courseorid]);
         // When clearing cache for a course, we record the new cacherev version, to make
         // sure that any future requests for the cache use at least this version.
         if ($newcacherev) {
@@ -548,11 +548,30 @@ class modinfo {
     }
 
     /**
+     * Removes a single cached modinfo instance.
+     *
+     * @param int $courseid Course id
+     * @param int $userid User id
+     */
+    private static function clear_instance_cache_entry(int $courseid, int $userid): void {
+        if (isset(self::$instancecache[$courseid][$userid])) {
+            unset(self::$instancecache[$courseid][$userid]);
+            if (empty(self::$instancecache[$courseid])) {
+                unset(self::$instancecache[$courseid]);
+            }
+        }
+        unset(self::$cacheaccessed[$courseid][$userid]);
+        if (empty(self::$cacheaccessed[$courseid])) {
+            unset(self::$cacheaccessed[$courseid]);
+        }
+    }
+
+    /**
      * Returns the instance of modinfo for the specified course and specified user
      *
      * This function uses static cache for the retrieved instances. The cache
-     * size is limited by self::MAX_CACHE_SIZE. If instance is not found in
-     * the static cache or it was created for another user or the cacherev validation
+     * size is limited by self::MAX_CACHE_SIZE. If an instance for the requested
+     * course and user is not found in the static cache, or the cacherev validation
      * failed - a new instance is constructed and returned.
      *
      * Used in {@see get_fast_modinfo()}
@@ -574,35 +593,46 @@ class modinfo {
             $userid = $USER->id;
         }
 
-        if (!empty(self::$instancecache[$course->id])) {
+        if (!empty(self::$instancecache[$course->id][$userid])) {
             if (
-                self::$instancecache[$course->id]->userid == $userid
+                self::$instancecache[$course->id][$userid]->userid == $userid
                 && (
                     !isset($course->cacherev)
-                    || $course->cacherev == self::$instancecache[$course->id]->get_course()->cacherev
+                    || $course->cacherev == self::$instancecache[$course->id][$userid]->get_course()->cacherev
                 )
             ) {
                 // This course's modinfo for the same user was recently retrieved, return cached.
-                self::$cacheaccessed[$course->id] = microtime(true);
-                return self::$instancecache[$course->id];
+                self::$cacheaccessed[$course->id][$userid] = microtime(true);
+                return self::$instancecache[$course->id][$userid];
             } else {
-                // Prevent potential reference problems when switching users.
+                // The cached instance is stale for this course, clear all users.
                 self::clear_instance_cache($course->id);
             }
         }
         $modinfo = new static($course, $userid);
 
         // We have a limit of self::MAX_CACHE_SIZE entries to store in static variable.
-        if (count(self::$instancecache) >= self::MAX_CACHE_SIZE) {
-            // Find the course that was the least recently accessed.
-            asort(self::$cacheaccessed, SORT_NUMERIC);
-            $courseidtoremove = key(array_reverse(self::$cacheaccessed, true));
-            self::clear_instance_cache($courseidtoremove);
+        $cachecount = 0;
+        $oldestcourseid = null;
+        $oldestuserid = null;
+        $oldesttime = null;
+        foreach (self::$cacheaccessed as $courseid => $users) {
+            foreach ($users as $cacheuserid => $accessed) {
+                $cachecount++;
+                if ($oldesttime === null || $accessed < $oldesttime) {
+                    $oldesttime = $accessed;
+                    $oldestcourseid = $courseid;
+                    $oldestuserid = $cacheuserid;
+                }
+            }
+        }
+        if ($cachecount >= self::MAX_CACHE_SIZE && $oldestcourseid !== null && $oldestuserid !== null) {
+            self::clear_instance_cache_entry($oldestcourseid, $oldestuserid);
         }
 
         // Add modinfo to the static cache.
-        self::$instancecache[$course->id] = $modinfo;
-        self::$cacheaccessed[$course->id] = microtime(true);
+        self::$instancecache[$course->id][$userid] = $modinfo;
+        self::$cacheaccessed[$course->id][$userid] = microtime(true);
 
         return $modinfo;
     }

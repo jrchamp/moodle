@@ -408,6 +408,69 @@ final class modinfo_test extends \advanced_testcase {
     }
 
     /**
+     * Tests that cm_info::create() normalises a given cm_info to the current user.
+     */
+    public function test_create_normalises_given_cm_info_to_current_user(): void {
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $page = $generator->create_module('page', ['course' => $course->id]);
+        $student = $generator->create_and_enrol($course, 'student');
+        $this->setAdminUser();
+
+        $studentcm = get_fast_modinfo($course->id, $student->id)->get_cm($page->cmid);
+
+        // A cm_info of another user is replaced with one for the current user.
+        $admincm = cm_info::create($studentcm);
+        $this->assertSame((int) get_admin()->id, (int) $admincm->get_modinfo()->get_user_id());
+
+        // A cm_info of the current user is kept, even when another user's modinfo is cached.
+        $this->setUser($student);
+        $this->assertSame($studentcm, cm_info::create($studentcm));
+    }
+
+    /**
+     * Tests that the static cache keeps modinfo instances for more than one user.
+     */
+    public function test_instance_cache_per_user(): void {
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course();
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->setAdminUser();
+        modinfo::clear_instance_cache();
+
+        $studentmodinfo = get_fast_modinfo($course->id, $student->id);
+        $adminmodinfo = get_fast_modinfo($course->id, get_admin()->id);
+
+        $this->assertNotSame($studentmodinfo, $adminmodinfo);
+        $this->assertSame($studentmodinfo, get_fast_modinfo($course->id, $student->id));
+    }
+
+    /**
+     * Tests that the static cache limit applies to all users of a course.
+     */
+    public function test_instance_cache_limit(): void {
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $userids = [];
+        for ($i = 0; $i < modinfo::MAX_CACHE_SIZE + 1; $i++) {
+            $userids[] = $generator->create_and_enrol($course, 'student')->id;
+        }
+        modinfo::clear_instance_cache();
+
+        $firstmodinfo = get_fast_modinfo($course->id, $userids[0]);
+        $secondmodinfo = get_fast_modinfo($course->id, $userids[1]);
+        for ($i = 2; $i < count($userids); $i++) {
+            get_fast_modinfo($course->id, $userids[$i]);
+        }
+
+        // The second instance is still cached, but the first one has been evicted.
+        $this->assertSame($secondmodinfo, get_fast_modinfo($course->id, $userids[1]));
+        $this->assertNotSame($firstmodinfo, get_fast_modinfo($course->id, $userids[0]));
+    }
+
+    /**
      * Tests function for getting $course and $cm at once quickly from modinfo
      * based on cmid or cm record.
      */

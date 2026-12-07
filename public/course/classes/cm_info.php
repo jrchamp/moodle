@@ -1454,16 +1454,21 @@ class cm_info implements IteratorAggregate {
 
     /**
      * Creates a cm_info object from a database record (also accepts cm_info
-     * in which case it is just returned unchanged).
+     * in which case it is returned unchanged if it belongs to the requested user).
      *
      * @param stdClass|cm_info|null|bool $cm Stdclass or cm_info (or null or false)
      * @param int $userid Optional userid (default to current)
      * @return cm_info|null Object as cm_info, or null if input was null/false
      */
     public static function create($cm, $userid = 0) {
+        global $USER;
+
         // Null, false, etc. gets passed through as null.
         if (!$cm) {
             return null;
+        }
+        if (empty($userid)) {
+            $userid = $USER->id;
         }
         // If it is already a cm_info object with the right user, just return it.
         if (($cm instanceof cm_info) && ($cm->get_modinfo()->userid == $userid)) {
