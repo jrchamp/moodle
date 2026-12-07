@@ -894,10 +894,13 @@ class cm_info implements IteratorAggregate {
      * This method is normally called by the property ->customdata, but can be called directly if there
      * is a case when it might be called recursively (you can't call property values recursively).
      *
+     * @param bool $dynamic Whether to obtain dynamic data first
      * @return mixed Optional custom data stored in modinfo cache for this activity, or null if none
      */
-    public function get_custom_data() {
-        $this->obtain_dynamic_data();
+    public function get_custom_data(bool $dynamic = true) {
+        if ($dynamic) {
+            $this->obtain_dynamic_data();
+        }
         return $this->customdata;
     }
 
