@@ -448,6 +448,8 @@ class cron {
 
             // Reset back to the standard admin user.
             self::setup_user();
+            // Do not retain user-specific modinfo between tasks.
+            \core_course\modinfo::clear_instance_cache();
             self::set_process_title('Waiting for next scheduled task');
             self::prepare_core_renderer(true);
         }
@@ -562,6 +564,8 @@ class cron {
 
             // Reset back to the standard admin user.
             self::setup_user();
+            // Do not retain user-specific modinfo between tasks.
+            \core_course\modinfo::clear_instance_cache();
             self::prepare_core_renderer(true);
         }
         get_mailer('close');
